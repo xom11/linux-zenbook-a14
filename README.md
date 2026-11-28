@@ -6,6 +6,14 @@ This device runs a Snapdragon ARM chip (`x1p42100`) with limited Linux support. 
 
 For a minimal NixOS boot-test ISO (kernel 7.0, server/minimal, no firmware bundled), see [`nixos/`](./nixos/).
 
+More notes, written while running NixOS on mainline 7.3 on the same machine:
+
+- [Suspend power and wake-up](docs/suspend.md) — from ~0.55 W to ~0.16 W while suspended (vs 0.13 W Windows Modern Standby), and fixing keyboard/touchpad and lid-open wake
+- [Pitfalls](docs/pitfalls.md) — Wi-Fi after Windows, firmware, dual boot, NixOS traps
+- [`modules/a14-pdc-wake-fix`](modules/a14-pdc-wake-fix) — kernel module that lets GPIO interrupts wake the laptop
+- [`scripts/a14-ec-ms.py`](scripts/a14-ec-ms.py) — notify the ASUS EC of Modern Standby around sleep so lid open wakes the SoC
+- [`nixos/suspend`](nixos/suspend) — the NixOS side of the suspend setup
+
 ## Internet (First Boot)
 
 Connect a smartphone via USB tethering — Wi-Fi does not work out of the box.
@@ -55,11 +63,27 @@ bash qcom-firmware-updater.sh --url "https://softwarecenter.qualcomm.com/api/dow
 ```bash
 # PCIe ASPM (add to GRUB_CMDLINE_LINUX_DEFAULT in /etc/default/grub):
 #   pcie_aspm.policy=powersupersave
+# Careful: on mainline 7.3 this setting left the Wi-Fi card (ath11k_pci) deaf
+# on this machine. Check `nmcli dev wifi list` after enabling it.
 
 # Disable unnecessary services:
 sudo systemctl disable docker.service containerd.service docker.socket
 sudo systemctl disable cups-browsed.service ModemManager.service
 ```
+
+## Suspend
+
+Out of the box the laptop loses about 1.35 %/h while suspended, because the SoC never leaves its active power state, and afterwards only the power key can wake it. With the changes described in [docs/suspend.md](docs/suspend.md) it draws about 0.16–0.17 W (0.39 %/h, vs 0.13 W on Windows Modern Standby) and both the keyboard and opening the lid wake it again. Short version:
+
+- drop `pd_ignore_unused`, `clk_ignore_unused` and `regulator_ignore_unused` from the kernel command line and force `sync_state` on the providers that never get it;
+- keep `mem_sleep` on `deep`;
+- load `qcom_adsp_pwr_lmts` and `aoss_cxsd_only` from [x1e-sleep](https://github.com/justririll/x1e-sleep);
+- disable `dwc3-qcom` wake-up, with three shared PHY regulators marked always-on;
+- load [`a14_pdc_wake_fix`](modules/a14-pdc-wake-fix) so GPIO interrupts can wake the SoC;
+- replace the `gpio-keys` lid switch with a polled one, or closing the lid stops suspending after the first sleep;
+- run [`scripts/a14-ec-ms.py`](scripts/a14-ec-ms.py) around `sleep.target` to notify the ASUS EC of Modern Standby so opening the lid wakes the laptop from `cxsd`.
+
+Check with `sudo cat /sys/kernel/debug/qcom_stats/cxsd` before and after a suspend: if `Count` does not grow, the SoC did not sleep.
 
 ## Fn Keys
 
