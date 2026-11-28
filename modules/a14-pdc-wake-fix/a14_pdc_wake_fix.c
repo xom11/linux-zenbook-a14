@@ -16,11 +16,10 @@
  *    while the SoC sleeps and never reaches the GIC as an interrupt, so an
  *    edge-type lid IRQ cannot wake the laptop; a level does. Opening the lid
  *    while the EC is in Modern Standby makes the EC pulse GPIO 66 (ec,
- *    IRQ_TYPE_LEVEL_LOW, PDC pin 142), which breaks CX collapse. GPIO 92 (lid,
+ *    IRQ_TYPE_EDGE_FALLING, PDC pin 142), which breaks CX collapse. GPIO 92 (lid,
  *    IRQ_TYPE_LEVEL_HIGH, PDC pin 138) stays high once open so the GIC returns
  *    from PSCI to Linux immediately once CX is back up. Both IRQs are enabled
- *    only across suspend and only when the lid is closed, since either level
- *    IRQ would otherwise fire continuously.
+ *    only across suspend and only when the lid is closed.
  *
  * 3. Test aid, off by default: the RTC alarm belongs to the firmware
  *    (qcom,no-alarm), so rtcwake cannot end a suspend. Writing N to the
@@ -254,7 +253,11 @@ static int lidwake_suspend(struct device *dev)
 	if (!wakeline_arm(&lw->lid))
 		return 0;
 
-	wakeline_arm(&lw->ec);
+	/* Drain a single stale edge (e.g. from lid close) before arming ec. */
+	if (!wakeline_arm(&lw->ec)) {
+		wakeline_disarm(&lw->ec);
+		wakeline_arm(&lw->ec);
+	}
 	return 0;
 }
 

@@ -238,10 +238,19 @@ requirements:
    clears `0xC4/0x4F`, and writes `0x02/0x81=0` (display off) plus `0x02/0x85=1`
    (Modern Standby entry) before sleep, then reverses them and clears the
    event on resume.
-2. **EC interrupt line (`GPIO 66`, PDC pin 142, `IRQ_TYPE_LEVEL_LOW`):** while
-   in Modern Standby, opening the lid makes the EC pulse GPIO 66 low (event
-   `0x80`), which breaks `cxsd` CX collapse. Without pin 142 armed in the PDC,
-   opening the lid never exits `cxsd`.
+2. **EC interrupt line (`GPIO 66`, PDC pin 142, `IRQ_TYPE_EDGE_FALLING`):**
+   while in Modern Standby, opening the lid makes the EC pulse GPIO 66 low
+   (event `0x80`), which breaks `cxsd` CX collapse. Without pin 142 armed in
+   the PDC, opening the lid never exits `cxsd`. Using `IRQ_TYPE_EDGE_FALLING`
+   (matching the Windows DSDT `_AEI` entry) with a one-shot stale-edge drain
+   before arming is critical: in Modern Standby the EC also emits a brief
+   pulse every ~10 minutes (even with `ECCW(0x02, 0x84, 1)` sent). With
+   `IRQ_TYPE_LEVEL_LOW`, that pulse broke `cxsd` at 603–604 s and returned
+   high before the GIC sampled it, leaving the SoC stalled outside `cxsd`
+   until the lid opened (52–71 % `cxsd` over 14–19 min). With
+   `IRQ_TYPE_EDGE_FALLING`, the GIC latches the pulse cleanly (`wake_irq=210
+   ec wake`, 99.3 % `cxsd` during sleep across a 27 m 37 s test), letting
+   `logind` re-suspend instead of stalling.
 3. **Lid level IRQ (`GPIO 92`, PDC pin 138, `IRQ_TYPE_LEVEL_HIGH`):** because
    GPIO 66 is only a short pulse, GPIO 92 staying high in the GIC returns from
    PSCI to Linux immediately once CX comes back up. With pin 142 armed and
@@ -250,8 +259,12 @@ requirements:
    pressed.
 
 Both wake lines in `lid-wake` are enabled by `a14_pdc_wake_fix` only across
-suspend and only when the lid is closed. On non-NixOS distros, pair the module
-and DT overlay with a systemd unit around `sleep.target`:
+suspend and only when the lid is closed. Because the EC wakes the laptop
+every ~10 minutes while in Modern Standby, set `HoldoffTimeoutSec=3s` in
+`/etc/systemd/logind.conf` (instead of the 30 s default) so `logind`
+re-suspends before Wi-Fi re-associates (~5–10 s) rather than burning ~27 s
+awake each cycle. On non-NixOS distros, pair the module and DT overlay with
+a systemd unit around `sleep.target`:
 
 ```ini
 [Unit]
@@ -283,9 +296,9 @@ an empty `pm_wakeup_irq`; ftrace shows `ipcc_0` and the ADSP `glink-smem`
 line as the first IRQs. At 0.16 W that is once every 2.5 hours (at 0.55 W it
 was eleven times a night; on the charger, every few minutes).
 
-With the lid closed logind suspends again after `HoldoffTimeoutSec` (30 s).
-With the lid open nothing does, so do not suspend and walk away with the lid
-open.
+With the lid closed logind suspends again after `HoldoffTimeoutSec` (30 s
+by default; 3 s recommended with the EC Modern Standby hook). With the lid
+open nothing does, so do not suspend and walk away with the lid open.
 
 ## Tried and dropped
 
@@ -305,6 +318,11 @@ open.
 - Lid-open wake with only EC `ms-enter` + GPIO 92 (never exits `cxsd`) or
   only EC `ms-enter` + GPIO 66 without GPIO 92 (exits `cxsd` then stalls until
   a GIC IRQ arrives).
+- `IRQ_TYPE_LEVEL_LOW` on GPIO 66: misses the EC's brief ~10-minute Modern
+  Standby pulse and leaves the SoC stalled outside `cxsd` until lid open.
+- Sending `ECCW(0x02, 0x84, 1)` (Lowest Power State entry) before sleep:
+  did not suppress the EC's 10-minute pulse (19.2 min test still stopped
+  `cxsd` at 603.0 s with level-low GPIO 66).
 - s2idle plus `cntv_arm`: sleeps as deeply, wakes no better.
 
 ## Credits

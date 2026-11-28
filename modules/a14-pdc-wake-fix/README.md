@@ -14,10 +14,12 @@ What it does:
 2. **Lid-open wake.** An edge on a GPIO does not wake the sleeping SoC, a
    level does. The module binds to an `asus,zenbook-a14-lid-wake` device-tree
    node carrying two named interrupts — `lid` (GPIO 92, `IRQ_TYPE_LEVEL_HIGH`)
-   to return to Linux once CX is up, and `ec` (GPIO 66, `IRQ_TYPE_LEVEL_LOW`)
-   to break CX collapse when the EC pulses it — and enables them only across
-   suspend when the lid is closed. Requires notifying the EC of Modern Standby
-   via [`../../scripts/a14-ec-ms.py`](../../scripts/a14-ec-ms.py).
+   to return to Linux once CX is up, and `ec` (GPIO 66, `IRQ_TYPE_EDGE_FALLING`)
+   to break CX collapse and latch the EC's short pulses — drains any stale
+   `ec` edge once before arming, and enables both lines only across suspend when
+   the lid is closed. Requires notifying the EC of Modern Standby via
+   [`../../scripts/a14-ec-ms.py`](../../scripts/a14-ec-ms.py) (with
+   `HoldoffTimeoutSec=3s` recommended in `logind.conf`).
 3. **`wake_after_secs`** (test aid, default 0). The RTC alarm belongs to the
    firmware, so `rtcwake` does not work. With N written to this parameter the
    next deep sleep ends by itself after N seconds:
@@ -77,7 +79,7 @@ sleep (see the suspend notes). As an overlay:
 
 	lid-wake {
 		compatible = "asus,zenbook-a14-lid-wake";
-		interrupts-extended = <&tlmm 92 4>, <&tlmm 66 8>; /* LEVEL_HIGH, LEVEL_LOW */
+		interrupts-extended = <&tlmm 92 4>, <&tlmm 66 2>; /* LEVEL_HIGH, EDGE_FALLING */
 		interrupt-names = "lid", "ec";
 		wakeup-source;
 	};

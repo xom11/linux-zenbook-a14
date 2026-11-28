@@ -86,11 +86,11 @@ in {
 
             /* Wake only, driven by a14_pdc_wake_fix:
              * lid (GPIO 92, level high) returns to Linux once CX is up;
-             * ec (GPIO 66, level low) breaks CX collapse when EC signals lid open in MS.
+             * ec (GPIO 66, edge falling) latches EC pulses and breaks CX collapse.
              */
             lid-wake {
               compatible = "asus,zenbook-a14-lid-wake";
-              interrupts-extended = <&tlmm 92 4>, <&tlmm 66 8>; /* LEVEL_HIGH, LEVEL_LOW */
+              interrupts-extended = <&tlmm 92 4>, <&tlmm 66 2>; /* LEVEL_HIGH, EDGE_FALLING */
               interrupt-names = "lid", "ec";
               wakeup-source;
             };
@@ -175,4 +175,10 @@ in {
       ExecStop = "${pkgs.python3}/bin/python3 ${../../scripts/a14-ec-ms.py} exit";
     };
   };
+
+  # In Modern Standby the ASUS EC pulses GPIO 66 every ~10 min, waking Linux
+  # briefly while the lid is closed. Keep logind's post-resume holdoff short
+  # so it re-suspends before Wi-Fi re-associates (~5-10 s) instead of idling
+  # awake for the 30 s default.
+  services.logind.settings.Login.HoldoffTimeoutSec = "3s";
 }
