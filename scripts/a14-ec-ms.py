@@ -110,6 +110,9 @@ def main():
         clear_event()
         eccw(0x02, 0x81, 0)  # display off
         eccw(0x02, 0x85, 1)  # Modern Standby entry
+        # Lowest power state entry. Without it the side LED blinks all night;
+        # it does not stop the EC's 10-minute wake pulse.
+        eccw(0x02, 0x84, 1)
         print("a14-ec-ms: enter ok")
     else:
         eccw(0x02, 0x84, 0)  # lowest power state exit

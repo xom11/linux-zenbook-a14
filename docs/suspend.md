@@ -15,7 +15,7 @@ nothing could wake it afterwards.
 
 | | Linux before | Linux after | Windows Modern Standby (same laptop) |
 |---|---|---|---|
-| Drain while suspended | ~0.55 W (1.35 %/h) | **0.16–0.17 W** (0.39 %/h) | **0.13 W** (134 mW) |
+| Drain while suspended | ~0.55 W (1.35 %/h) | **0.16–0.17 W** (0.39 %/h); ~0.20 W with lid-open wake enabled | **0.13 W** (134 mW) |
 | `cxsd` / `ddr` residency | 0 % | 99.8–99.9 % | 99.3–99.4 % DRIPS |
 | ADSP wake-ups while suspended | ~100 /s | 0.02 /s | — |
 | Lid close suspends | first time after boot only | every time | yes |
@@ -235,9 +235,12 @@ requirements:
 
 1. **EC Modern Standby notification ([`scripts/a14-ec-ms.py`](../scripts/a14-ec-ms.py)):**
    sends the one-time per-boot init `ECCW(0x02, 0x86, 1)` (DSDT `S4RE` path),
-   clears `0xC4/0x4F`, and writes `0x02/0x81=0` (display off) plus `0x02/0x85=1`
-   (Modern Standby entry) before sleep, then reverses them and clears the
-   event on resume.
+   clears `0xC4/0x4F`, and writes `0x02/0x81=0` (display off), `0x02/0x85=1`
+   (Modern Standby entry) and `0x02/0x84=1` (Lowest Power State entry) before
+   sleep, then reverses them and clears the event on resume. The third write
+   is not needed for wake-up, but without it the LED on the side of the
+   chassis blinks for as long as the laptop sleeps; with it the LED goes
+   dark, as it does under Windows.
 2. **EC interrupt line (`GPIO 66`, PDC pin 142, `IRQ_TYPE_EDGE_FALLING`):**
    while in Modern Standby, opening the lid makes the EC pulse GPIO 66 low
    (event `0x80`), which breaks `cxsd` CX collapse. Without pin 142 armed in
@@ -263,7 +266,23 @@ suspend and only when the lid is closed. Because the EC wakes the laptop
 every ~10 minutes while in Modern Standby, set `HoldoffTimeoutSec=3s` in
 `/etc/systemd/logind.conf` (instead of the 30 s default) so `logind`
 re-suspends before Wi-Fi re-associates (~5–10 s) rather than burning ~27 s
-awake each cycle. On non-NixOS distros, pair the module and DT overlay with
+awake each cycle. Check that logind actually picked the value up:
+`nixos-rebuild switch` (and editing the file by hand) does not restart
+`systemd-logind`, so the setting sits unused until a reboot or
+`systemctl kill -s HUP systemd-logind`, which reloads it in place.
+
+```sh
+busctl get-property org.freedesktop.login1 /org/freedesktop/login1 \
+  org.freedesktop.login1.Manager HoldoffTimeoutUSec
+```
+
+Measured with lid-open wake enabled (EC in Modern Standby, waking every
+~10 minutes): a 5 h 57 min night with the holdoff still at 30 s averaged
+305 mW, 37 % of it spent in 34 awake gaps of 26–27 s. With the 3 s holdoff
+in effect, 1 h 46 min on battery averaged 199 mW and the sleep log shows no
+awake gap between a wake and the next suspend. That is about 35 mW above
+the 161–168 mW measured before the EC notification was added; the periodic
+EC wake is the price of lid-open wake. On non-NixOS distros, pair the module and DT overlay with
 a systemd unit around `sleep.target`:
 
 ```ini
@@ -320,9 +339,10 @@ open nothing does, so do not suspend and walk away with the lid open.
   a GIC IRQ arrives).
 - `IRQ_TYPE_LEVEL_LOW` on GPIO 66: misses the EC's brief ~10-minute Modern
   Standby pulse and leaves the SoC stalled outside `cxsd` until lid open.
-- Sending `ECCW(0x02, 0x84, 1)` (Lowest Power State entry) before sleep:
-  did not suppress the EC's 10-minute pulse (19.2 min test still stopped
-  `cxsd` at 603.0 s with level-low GPIO 66).
+- Expecting `ECCW(0x02, 0x84, 1)` (Lowest Power State entry) to suppress the
+  EC's 10-minute pulse: it does not (19.2 min test still stopped `cxsd` at
+  603.0 s with level-low GPIO 66). It is sent anyway, because it is what
+  turns the side LED off during sleep.
 - s2idle plus `cntv_arm`: sleeps as deeply, wakes no better.
 
 ## Credits
