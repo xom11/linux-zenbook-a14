@@ -11,6 +11,33 @@
 
   # One line before and one after every suspend: battery energy, the AOSS
   # sleep counters and the first wake-armed IRQ handled on resume.
+  # Lid open, nothing armed woke us (ADSP battery-percent message, charger
+  # plug): nobody is there, and idle daemons only restart their timers on
+  # input, so the laptop would stay awake. Lid closed is logind's job. The run
+  # file is a one-shot override so the wake_after_secs test aid can exercise
+  # this.
+  resleep = pkgs.writeShellScript "a14-resleep" ''
+    [ -z "$(cat /sys/power/pm_wakeup_irq 2>/dev/null)" ] || exit 0
+    if [ -e /run/a14-resleep-test ]; then
+      rm -f /run/a14-resleep-test
+    elif [ "$(cat /sys/module/a14_pdc_wake_fix/parameters/wake_after_secs 2>/dev/null || echo 0)" != 0 ]; then
+      exit 0
+    fi
+    lid_closed() {
+      [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed)" != "b false" ]
+    }
+    input() { grep -E 'hid-over-i2c|pmic_pwrkey' /proc/interrupts; }
+    lid_closed && exit 0
+    n=$(cat /sys/power/suspend_stats/success)
+    before=$(input)
+    sleep 3
+    [ "$n" = "$(cat /sys/power/suspend_stats/success)" ] || exit 0
+    [ "$before" = "$(input)" ] || exit 0
+    lid_closed && exit 0
+    echo "a14-resleep: woke with no wake IRQ and no input, suspending again"
+    exec systemctl suspend
+  '';
+
   sleepLog = pkgs.writeShellScript "a14-sleep-log" ''
     phase="$1"
     ts=$(date -Is)
@@ -181,4 +208,12 @@ in {
   # so it re-suspends before Wi-Fi re-associates (~5-10 s) instead of idling
   # awake for the 30 s default.
   services.logind.settings.Login.HoldoffTimeoutSec = "3s";
+
+  systemd.services.a14-resleep = {
+    description = "Suspend again after a wake-up nobody asked for";
+    wantedBy = ["suspend.target"];
+    after = ["suspend.target"];
+    path = [pkgs.coreutils pkgs.gnugrep pkgs.systemd];
+    serviceConfig.ExecStart = resleep;
+  };
 }

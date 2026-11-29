@@ -317,7 +317,15 @@ was eleven times a night; on the charger, every few minutes).
 
 With the lid closed logind suspends again after `HoldoffTimeoutSec` (30 s
 by default; 3 s recommended with the EC Modern Standby hook). With the lid
-open nothing does, so do not suspend and walk away with the lid open.
+open nothing does by default: idle daemons such as swayidle only restart
+their timers on input, so the laptop stays awake until someone comes back.
+The NixOS module adds `a14-resleep.service` for that case. It runs after
+`suspend.target` and suspends again when `/sys/power/pm_wakeup_irq` is
+empty, the lid is open, and the keyboard, touchpad and power-key interrupt
+counts do not move for 3 s. A wake by key, touchpad, power key or lid
+records a wake IRQ and is left alone. It stands down while
+`wake_after_secs` is set, because that test aid also wakes with no IRQ;
+`touch /run/a14-resleep-test` is a one-shot override for testing it.
 
 ## Tried and dropped
 
