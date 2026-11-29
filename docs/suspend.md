@@ -343,7 +343,22 @@ open nothing does, so do not suspend and walk away with the lid open.
   EC's 10-minute pulse: it does not (19.2 min test still stopped `cxsd` at
   603.0 s with level-low GPIO 66). It is sent anyway, because it is what
   turns the side LED off during sleep.
-- s2idle plus `cntv_arm`: sleeps as deeply, wakes no better.
+- s2idle instead of `deep`, to absorb the EC's 10-minute pulse without a
+  full resume. It works with three changes in an experimental build of the
+  module: arm CNTV far in the future at every `CPU_PM_ENTER` (as `cntv_arm`
+  does); rewrite the PDC banks in `suspend_noirq` and again at every
+  `CPU_PM_ENTER`, because syscore callbacks do not run for s2idle; and
+  request the EC line with `IRQF_NO_SUSPEND` and no wake arming, so the pulse
+  only breaks CX collapse and the level-high lid line decides the wake-up.
+  Over 2.5 h on battery: `cxsd` 99.6 %, EC pulses absorbed, lid-open wake
+  fine, but 188 mW against 199 mW for `deep` with the 3 s holdoff. About
+  10 mW, close to the noise of one run each, and it came with an unexplained
+  wake-up every 1273–1274 s attributed to `pmic_pwrkey`. So the ~185 mW floor
+  with lid-open wake enabled is not the cost of the full resume. Not adopted.
+- Reading the EC thermal values (`ECCR(0x05, 1)` and `ECCR(0x05, 2)`, what
+  Windows does after event `0xFB`) before sleep, in case the pulse was an
+  unacknowledged thermal notification: the wake-up still came at 607 s. The
+  DSDT has no command that turns the pulse off.
 
 ## Credits
 
