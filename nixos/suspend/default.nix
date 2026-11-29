@@ -11,18 +11,22 @@
 
   # One line before and one after every suspend: battery energy, the AOSS
   # sleep counters and the first wake-armed IRQ handled on resume.
-  # Lid open, nothing armed woke us (ADSP battery-percent message, charger
-  # plug): nobody is there, and idle daemons only restart their timers on
-  # input, so the laptop would stay awake. Lid closed is logind's job. The run
-  # file is a one-shot override so the wake_after_secs test aid can exercise
-  # this.
+  # True when the last resume was one nobody asked for: no armed wake IRQ
+  # (ADSP battery-percent message, every ~30 s on the charger; charger plug).
+  # A key, the touchpad, the power key and lid-open all record one. The
+  # wake_after_secs test aid also wakes with no IRQ, so stand down while it is
+  # set, unless /run/a14-resleep-test holds an epoch still in the future.
+  spuriousWake = pkgs.writeShellScriptBin "a14-spurious-wake" ''
+    [ -z "$(cat /sys/power/pm_wakeup_irq 2>/dev/null)" ] || exit 1
+    until=$(cat /run/a14-resleep-test 2>/dev/null || echo 0)
+    [ "$(date +%s)" -lt "$until" ] && exit 0
+    [ "$(cat /sys/module/a14_pdc_wake_fix/parameters/wake_after_secs 2>/dev/null || echo 0)" = 0 ]
+  '';
+
+  # Lid open and a wake nobody asked for: idle daemons only restart their
+  # timers on input, so the laptop would stay awake. Lid closed is logind's job.
   resleep = pkgs.writeShellScript "a14-resleep" ''
-    [ -z "$(cat /sys/power/pm_wakeup_irq 2>/dev/null)" ] || exit 0
-    if [ -e /run/a14-resleep-test ]; then
-      rm -f /run/a14-resleep-test
-    elif [ "$(cat /sys/module/a14_pdc_wake_fix/parameters/wake_after_secs 2>/dev/null || echo 0)" != 0 ]; then
-      exit 0
-    fi
+    ${spuriousWake}/bin/a14-spurious-wake || exit 0
     lid_closed() {
       [ "$(busctl get-property org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager LidClosed)" != "b false" ]
     }
@@ -208,6 +212,9 @@ in {
   # so it re-suspends before Wi-Fi re-associates (~5-10 s) instead of idling
   # awake for the 30 s default.
   services.logind.settings.Login.HoldoffTimeoutSec = "3s";
+
+  # On PATH so a desktop's after-resume hook can ask before lighting the panel.
+  environment.systemPackages = [spuriousWake];
 
   systemd.services.a14-resleep = {
     description = "Suspend again after a wake-up nobody asked for";

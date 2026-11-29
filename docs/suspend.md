@@ -325,7 +325,15 @@ empty, the lid is open, and the keyboard, touchpad and power-key interrupt
 counts do not move for 3 s. A wake by key, touchpad, power key or lid
 records a wake IRQ and is left alone. It stands down while
 `wake_after_secs` is set, because that test aid also wakes with no IRQ;
-`touch /run/a14-resleep-test` is a one-shot override for testing it.
+writing an epoch that is still in the future to `/run/a14-resleep-test`
+overrides that for testing.
+
+On the charger these wake-ups come every ~33 s (22 in 16 min, lid open).
+The check is therefore also installed as a command, `a14-spurious-wake`
+(exit 0 = nobody caused this wake), so the desktop's after-resume hook can
+leave the panel off instead of flashing the lock screen each time. With
+swayidle that is a hook that runs `a14-spurious-wake` and, when it succeeds,
+powers the outputs off (`wlopm --off '*'`) rather than on.
 
 ## Tried and dropped
 
@@ -351,6 +359,12 @@ records a wake IRQ and is left alone. It stands down while
   EC's 10-minute pulse: it does not (19.2 min test still stopped `cxsd` at
   603.0 s with level-low GPIO 66). It is sent anyway, because it is what
   turns the side LED off during sleep.
+- Masking the ADSP glink interrupt (`ipcc` hwirq `0x30000`, with
+  `IRQ_DISABLE_UNLAZY`) from syscore suspend to stop the battery messages
+  from ending the sleep. It works as far as sleep goes (60 min unbroken on
+  the charger, `cxsd` 99.8 %), but charging drops to about 3 W while asleep
+  (17–30 W otherwise), and on battery it would hide the percent steps that
+  let userspace see a critically low battery.
 - s2idle instead of `deep`, to absorb the EC's 10-minute pulse without a
   full resume. It works with three changes in an experimental build of the
   module: arm CNTV far in the future at every `CPU_PM_ENTER` (as `cntv_arm`
